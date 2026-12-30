@@ -1,0 +1,66 @@
+name: Plain River composer build
+on:
+  push:
+    branches: [muse-plain-composer]
+    paths:
+      - '.github/workflows/plain-composer-build.yml'
+      - 'ui/src/components/conversation/message_input.rs'
+      - 'ui/tests/plain-composer.spec.ts'
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          submodules: recursive
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: wasm32-unknown-unknown
+      - uses: taiki-e/install-action@v2
+        with:
+          tool: cargo-make@0.37.24
+          fallback: none
+      - uses: taiki-e/install-action@cargo-binstall
+      - name: Install locked Dioxus CLI
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+        run: |
+          version=$(awk '/^name = "dioxus"$/ { getline; gsub(/version = |"/, ""); print }' Cargo.lock)
+          test "$(printf '%s\n' "$version" | grep -c .)" = 1
+          cargo binstall -y --force "dioxus-cli@$version"
+      - uses: actions/setup-node@v7
+        with:
+          node-version: '20'
+      - run: npm install
+        working-directory: ui
+      - run: cargo fetch --locked
+      - name: Build isolated example UI
+        run: cargo make build-ui-example-no-sync
+      - name: Install Chromium test dependencies
+        working-directory: ui/tests
+        run: |
+          npm install
+          npx playwright install --with-deps chromium
+      - name: Test full-text input and local send
+        run: |
+          ./scripts/serve-playwright-ui.sh
+          cd ui/tests
+          npx playwright test plain-composer.spec.ts --project chromium --retries 0
+      - name: Build web-container tool without publishing
+        run: |
+          cargo build --locked --release --package web-container-tool --target-dir target/native --target x86_64-unknown-linux-gnu
+          test -s published-contract/web_container_contract.wasm
+      - uses: actions/upload-artifact@v7
+        with:
+          name: plain-river-example-and-container-tool
+          path: |
+            target/dx/river-ui/release/web/public/
+            target/native/x86_64-unknown-linux-gnu/release/web-container-tool
+            published-contract/web_container_contract.wasm
+          if-no-files-found: error
+          retention-days: 7
