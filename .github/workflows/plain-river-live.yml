@@ -1,0 +1,68 @@
+name: Plain River live bundle
+on:
+  push:
+    branches: [muse-plain-composer]
+    paths:
+      - '.github/workflows/plain-river-live.yml'
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    env:
+      SITE_CONTRACT_ID: '6FtVG47QAGpMMDfAmL1mU2o3sVk23ot6UmAsJBo4YEN1'
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          submodules: recursive
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: wasm32-unknown-unknown
+      - uses: taiki-e/install-action@v2
+        with:
+          tool: cargo-make@0.37.24
+          fallback: none
+      - uses: taiki-e/install-action@cargo-binstall
+      - name: Install locked Dioxus CLI
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+        run: |
+          version=$(awk '/^name = "dioxus"$/ { getline; gsub(/version = |"/, ""); print }' Cargo.lock)
+          test "$(printf '%s\n' "$version" | grep -c .)" = 1
+          cargo binstall -y --force "dioxus-cli@$version"
+      - uses: actions/setup-node@v7
+        with:
+          node-version: '20'
+      - run: npm install
+        working-directory: ui
+      - run: cargo fetch --locked
+      - name: Retarget only the frontend to an independent web container
+        run: |
+          set -euo pipefail
+          test "$SITE_CONTRACT_ID" != raAqMhMG7KUpXBU2SxgCQ3Vh4PYjttxdSWd9ftV7RLv
+          cargo make check-dx-version
+          cargo make build-tailwind
+          sha256sum ui/public/contracts/room_contract.wasm ui/public/contracts/chat_delegate.wasm > /tmp/river-contract-hashes
+          sed -i "s|^#base_path = .*|base_path = \"v1/contract/web/$SITE_CONTRACT_ID\"|" ui/Dioxus.toml
+          grep -F "base_path = \"v1/contract/web/$SITE_CONTRACT_ID\"" ui/Dioxus.toml
+          (cd ui && dx build --release)
+          sha256sum -c /tmp/river-contract-hashes
+          git diff --exit-code -- ui/public/contracts/ published-contract/web_container_contract.wasm
+          PUBLIC=target/dx/river-ui/release/web/public
+          test -s "$PUBLIC/index.html"
+          grep -Fq "$SITE_CONTRACT_ID" "$PUBLIC/index.html"
+          ! grep -rqF --exclude='*.wasm' raAqMhMG7KUpXBU2SxgCQ3Vh4PYjttxdSWd9ftV7RLv "$PUBLIC"
+          mkdir -p result
+          tar -cJf "$PWD/result/plain-river-live.tar.xz" -C "$PUBLIC" .
+          cp /tmp/river-contract-hashes result/room-delegate.sha256
+          cp published-contract/contract-version.txt result/upstream-web-version.txt
+          sha256sum result/plain-river-live.tar.xz > result/archive.sha256
+      - uses: actions/upload-artifact@v7
+        with:
+          name: plain-river-live
+          path: result/
+          if-no-files-found: error
+          retention-days: 7
