@@ -10,7 +10,7 @@ use wasm_bindgen::JsCast;
 use super::emoji_picker::EmojiPicker;
 use super::markdown::{truncate_accessible_snippet, ACCESSIBLE_SNIPPET_MAX_CHARS};
 use super::mention::{
-    apply_mention_selection, handle_mention_keydown, update_mention_from_input,
+    apply_mention_selection, handle_mention_keydown,
     MentionAutocomplete, MentionDropdown, MentionText,
 };
 use super::outbox::{PendingRow, OUTBOX};
@@ -698,13 +698,8 @@ pub fn MessageInput(
 
     let (reply_announcement, composer_aria_label) =
         composer_reply_status(shown_reply.as_ref(), *reply_cancelled_notice.read());
-    let (mention_open, mention_active_desc) = {
-        let mention_state = mention.read();
-        (
-            mention_state.is_some(),
-            super::mention::active_option_id("message-input-mention-listbox", &mention_state),
-        )
-    };
+    // Plain composer: preserve the component interface, but do not open mention autocomplete.
+    let _ = &members;
 
     rsx! {
         // Backdrop for emoji picker - outside the message bar to avoid z-index issues
@@ -972,12 +967,8 @@ pub fn MessageInput(
                         textarea {
                             id: "message-input",
                             "data-testid": "message-input",
-                            role: "combobox",
-                            "aria-autocomplete": "list",
-                            "aria-haspopup": "listbox",
-                            "aria-expanded": if mention_open { "true" } else { "false" },
-                            "aria-controls": if mention_open { Some("message-input-mention-listbox") } else { None },
-                            "aria-activedescendant": mention_active_desc,
+                            // Native textarea semantics for accessible full-text entry.
+                            "aria-multiline": "true",
                             // `field-sizing-content` grows the box natively;
                             // `max-h-[50dvh]` caps it, or a long draft scrolls the
                             // whole app shell, header and Send with it. Phones cap
@@ -1017,8 +1008,7 @@ pub fn MessageInput(
                                     reply_cancelled_notice.set(false);
                                 }
                                 auto_resize_message_input();
-                                // Detect / update the @mention autocomplete.
-                                update_mention_from_input("message-input", &value, &members, mention);
+                                // Keep typed @mentions as text; no autocomplete popover.
                             },
                             onkeydown: move |evt| {
                                 let key = evt.key();
